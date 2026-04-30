@@ -1,0 +1,58 @@
+services:
+  super-cliproxy-api:
+    image: ${SUPER_CLIPROXY_IMAGE:-ghcr.io/kittors/SuperCliProxy:latest}
+    pull_policy: ${SUPER_CLIPROXY_PULL_POLICY:-always}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-none}
+        BUILD_DATE: ${BUILD_DATE:-unknown}
+        UI_VERSION: ${UI_VERSION:-dev}
+        FRONTEND_REPOSITORY: ${FRONTEND_REPOSITORY:-https://github.com/superaddmin/codeProxy.git}
+        FRONTEND_REF: ${FRONTEND_REF:-main}
+        FRONTEND_COMMIT: ${FRONTEND_COMMIT:-}
+    container_name: super-cliproxy-api
+    # env_file:
+    #   - .env
+    environment:
+      DEPLOY: ${DEPLOY:-}
+      SUPERCLIPROXY_LOCALE: ${SUPERCLIPROXY_LOCALE:-zh}
+      SUPERCLIPROXY_UPDATE_CHANNEL: ${SUPERCLIPROXY_UPDATE_CHANNEL:-main}
+      SUPERCLIPROXY_UPDATER_URL: ${SUPERCLIPROXY_UPDATER_URL:-http://supercliproxy-updater:8320}
+      SUPERCLIPROXY_UPDATER_TOKEN: ${SUPERCLIPROXY_UPDATER_TOKEN:-}
+      SUPERCLIPROXY_TARGET_SERVICE: ${SUPERCLIPROXY_TARGET_SERVICE:-super-cliproxy-api}
+      LANG: ${SUPERCLIPROXY_LANG:-C.UTF-8}
+      LANGUAGE: ${SUPERCLIPROXY_LANGUAGE:-en_US:en}
+      LC_ALL: ${SUPERCLIPROXY_LANG:-C.UTF-8}
+    ports:
+      - "8317:8317"
+      - "127.0.0.1:8085:8085"
+      - "127.0.0.1:1455:1455"
+      - "127.0.0.1:54545:54545"
+      - "127.0.0.1:51121:51121"
+      - "127.0.0.1:11451:11451"
+    volumes:
+      - ${SUPER_CLIPROXY_CONFIG_PATH:-${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/config.yaml}:/SuperCliProxy/config.yaml
+      - ${SUPER_CLIPROXY_AUTH_PATH:-${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/auths}:/root/.super-cliproxy-api
+      - ${SUPER_CLIPROXY_LOG_PATH:-${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/logs}:/SuperCliProxy/logs
+      - ${SUPER_CLIPROXY_DATA_PATH:-${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/data}:/SuperCliProxy/data
+    restart: unless-stopped
+
+  supercliproxy-updater:
+    image: ${SUPER_CLIPROXY_IMAGE:-ghcr.io/kittors/SuperCliProxy:latest}
+    pull_policy: ${SUPER_CLIPROXY_PULL_POLICY:-always}
+    command: ["./supercliproxy-updater"]
+    environment:
+      SUPERCLIPROXY_UPDATER_TOKEN: ${SUPERCLIPROXY_UPDATER_TOKEN:-}
+      SUPERCLIPROXY_PROJECT_DIR: ${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}
+      SUPERCLIPROXY_COMPOSE_FILE: ${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/docker-compose.yml
+      SUPERCLIPROXY_ENV_FILE: ${SUPERCLIPROXY_ENV_FILE:-${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/.env}
+      SUPERCLIPROXY_COMPOSE_PROJECT_NAME: ${SUPERCLIPROXY_COMPOSE_PROJECT_NAME:-}
+      SUPERCLIPROXY_TARGET_SERVICE: ${SUPERCLIPROXY_TARGET_SERVICE:-super-cliproxy-api}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker-compose.yml:${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/docker-compose.yml:ro
+      - ./.env:${SUPERCLIPROXY_PROJECT_DIR:-${PWD:-.}}/.env
+    restart: unless-stopped
