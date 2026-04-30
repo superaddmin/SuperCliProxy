@@ -32,9 +32,9 @@ jobs:
           echo "Version: $VERSION"
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
             -ldflags="-s -w \
-              -X 'github.com/router-for-me/SuperCliProxy/v6/internal/buildinfo.Version=${VERSION}' \
-              -X 'github.com/router-for-me/SuperCliProxy/v6/internal/buildinfo.Commit=${{ github.sha }}' \
-              -X 'github.com/router-for-me/SuperCliProxy/v6/internal/buildinfo.BuildDate=${BUILD_DATE}'" \
+              -X 'github.com/superaddmin/SuperCliProxy/v6/internal/buildinfo.Version=${VERSION}' \
+              -X 'github.com/superaddmin/SuperCliProxy/v6/internal/buildinfo.Commit=${{ github.sha }}' \
+              -X 'github.com/superaddmin/SuperCliProxy/v6/internal/buildinfo.BuildDate=${BUILD_DATE}'" \
             -o super-cliproxy-api-new ./cmd/server/
 
       - name: Upload binary (as temp name)
