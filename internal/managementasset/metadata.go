@@ -19,6 +19,8 @@ type PanelMetadata struct {
 	BuildDate  string `json:"build_date"`
 }
 
+var executablePath = os.Executable
+
 // ResolvePanelDir returns the directory containing the SPA panel (manage.html + assets/).
 func ResolvePanelDir(configFilePath string) string {
 	if override := strings.TrimSpace(os.Getenv("MANAGEMENT_PANEL_DIR")); override != "" {
@@ -30,9 +32,7 @@ func ResolvePanelDir(configFilePath string) string {
 	candidates := []string{
 		"/home/web/html/cliproxy-panel",
 	}
-	if staticDir := StaticDir(configFilePath); staticDir != "" {
-		candidates = append(candidates, staticDir)
-	}
+	candidates = append(candidates, preferredPanelDirs(configFilePath)...)
 
 	for _, dir := range candidates {
 		manageHTML := filepath.Join(dir, "manage.html")
@@ -41,6 +41,60 @@ func ResolvePanelDir(configFilePath string) string {
 		}
 	}
 	return ""
+}
+
+// preferredPanelDirs returns local directories that should be checked first for bundled panel assets.
+func preferredPanelDirs(configFilePath string) []string {
+	var candidates []string
+	seen := make(map[string]struct{})
+
+	add := func(path string) {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return
+		}
+		cleaned := filepath.Clean(path)
+		if _, ok := seen[cleaned]; ok {
+			return
+		}
+		seen[cleaned] = struct{}{}
+		candidates = append(candidates, cleaned)
+	}
+
+	trimmedConfigPath := strings.TrimSpace(configFilePath)
+	if trimmedConfigPath != "" {
+		base := trimmedConfigPath
+		if info, err := os.Stat(trimmedConfigPath); err == nil && !info.IsDir() {
+			base = filepath.Dir(trimmedConfigPath)
+		}
+		add(base)
+		add(filepath.Join(base, "panel"))
+	}
+
+	if executableDir := currentExecutableDir(); executableDir != "" {
+		add(executableDir)
+		add(filepath.Join(executableDir, "panel"))
+	}
+
+	if wd, err := os.Getwd(); err == nil {
+		add(wd)
+		add(filepath.Join(wd, "panel"))
+	}
+
+	if staticDir := StaticDir(configFilePath); staticDir != "" {
+		add(staticDir)
+	}
+
+	return candidates
+}
+
+// currentExecutableDir returns the directory of the currently running executable.
+func currentExecutableDir() string {
+	executable, err := executablePath()
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(executable)
 }
 
 func ReadPanelMetadata(panelDir string) (PanelMetadata, bool) {
