@@ -75,7 +75,7 @@ func preferredPanelDirs(configFilePath string, executableResolver func() (string
 		add(filepath.Join(base, "panel"))
 	}
 
-	if executableDir := currentExecutableDir(executableResolver); executableDir != "" {
+	if executableDir := currentExecutableDirForTesting(executableResolver); executableDir != "" {
 		add(executableDir)
 		add(filepath.Join(executableDir, "panel"))
 	}
@@ -92,8 +92,9 @@ func preferredPanelDirs(configFilePath string, executableResolver func() (string
 	return candidates
 }
 
-// currentExecutableDir returns the directory of the currently running executable.
-func currentExecutableDir(executableResolver func() (string, error)) string {
+// currentExecutableDirForTesting returns the directory of the currently running executable.
+// It is kept parameterized only so tests can inject a deterministic executable location.
+func currentExecutableDirForTesting(executableResolver func() (string, error)) string {
 	if executableResolver == nil {
 		executableResolver = os.Executable
 	}
