@@ -19,10 +19,13 @@ type PanelMetadata struct {
 	BuildDate  string `json:"build_date"`
 }
 
-var executablePath = os.Executable
-
 // ResolvePanelDir returns the directory containing the SPA panel (manage.html + assets/).
 func ResolvePanelDir(configFilePath string) string {
+	return resolvePanelDir(configFilePath, os.Executable)
+}
+
+// resolvePanelDir returns the directory containing the SPA panel using the provided executable resolver.
+func resolvePanelDir(configFilePath string, executableResolver func() (string, error)) string {
 	if override := strings.TrimSpace(os.Getenv("MANAGEMENT_PANEL_DIR")); override != "" {
 		if info, err := os.Stat(override); err == nil && info.IsDir() {
 			return override
@@ -32,7 +35,7 @@ func ResolvePanelDir(configFilePath string) string {
 	candidates := []string{
 		"/home/web/html/cliproxy-panel",
 	}
-	candidates = append(candidates, preferredPanelDirs(configFilePath)...)
+	candidates = append(candidates, preferredPanelDirs(configFilePath, executableResolver)...)
 
 	for _, dir := range candidates {
 		manageHTML := filepath.Join(dir, "manage.html")
@@ -44,7 +47,7 @@ func ResolvePanelDir(configFilePath string) string {
 }
 
 // preferredPanelDirs returns local directories that should be checked first for bundled panel assets.
-func preferredPanelDirs(configFilePath string) []string {
+func preferredPanelDirs(configFilePath string, executableResolver func() (string, error)) []string {
 	var candidates []string
 	seen := make(map[string]struct{})
 
@@ -71,7 +74,7 @@ func preferredPanelDirs(configFilePath string) []string {
 		add(filepath.Join(base, "panel"))
 	}
 
-	if executableDir := currentExecutableDir(); executableDir != "" {
+	if executableDir := currentExecutableDir(executableResolver); executableDir != "" {
 		add(executableDir)
 		add(filepath.Join(executableDir, "panel"))
 	}
@@ -89,8 +92,11 @@ func preferredPanelDirs(configFilePath string) []string {
 }
 
 // currentExecutableDir returns the directory of the currently running executable.
-func currentExecutableDir() string {
-	executable, err := executablePath()
+func currentExecutableDir(executableResolver func() (string, error)) string {
+	if executableResolver == nil {
+		executableResolver = os.Executable
+	}
+	executable, err := executableResolver()
 	if err != nil {
 		return ""
 	}

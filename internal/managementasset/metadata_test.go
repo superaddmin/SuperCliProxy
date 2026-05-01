@@ -6,16 +6,11 @@ import (
 	"testing"
 )
 
-func TestResolvePanelDirPrefersBundledPanelNearExecutable(t *testing.T) {
+func TestResolvePanelDirPrefersBundledPanelSubdirectoryNearExecutable(t *testing.T) {
 	t.Setenv("MANAGEMENT_PANEL_DIR", "")
 	t.Setenv("MANAGEMENT_STATIC_PATH", "")
 	t.Setenv("WRITABLE_PATH", "")
 	t.Setenv("writable_path", "")
-
-	originalExecutablePath := executablePath
-	t.Cleanup(func() {
-		executablePath = originalExecutablePath
-	})
 
 	root := t.TempDir()
 	executableDir := filepath.Join(root, "bundle")
@@ -39,12 +34,10 @@ func TestResolvePanelDirPrefersBundledPanelNearExecutable(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	executablePath = func() (string, error) {
+	resolved := resolvePanelDir(configPath, func() (string, error) {
 		return filepath.Join(executableDir, "super-cliproxy-api.exe"), nil
-	}
-
-	resolved := ResolvePanelDir(configPath)
+	})
 	if resolved != panelDir {
-		t.Fatalf("ResolvePanelDir() = %q, want %q", resolved, panelDir)
+		t.Fatalf("resolvePanelDir() = %q, want %q", resolved, panelDir)
 	}
 }
