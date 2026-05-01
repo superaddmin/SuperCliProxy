@@ -34,10 +34,10 @@ func TestResolvePanelDirPrefersBundledPanelSubdirectoryNearExecutable(t *testing
 		t.Fatalf("write config: %v", err)
 	}
 
-	resolved := resolvePanelDir(configPath, func() (string, error) {
+	resolved := resolvePanelDirForTesting(configPath, func() (string, error) {
 		return filepath.Join(executableDir, "super-cliproxy-api.exe"), nil
 	})
 	if resolved != panelDir {
-		t.Fatalf("resolvePanelDir() = %q, want %q", resolved, panelDir)
+		t.Fatalf("resolvePanelDirForTesting() = %q, want %q", resolved, panelDir)
 	}
 }
