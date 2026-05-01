@@ -20,10 +20,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	log "github.com/sirupsen/logrus"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/api/bodyutil"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/auth/antigravity"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/auth/claude"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/auth/codex"
+	"github.com/superaddmin/SuperCliProxy/v6/internal/auth/common"
 	geminiAuth "github.com/superaddmin/SuperCliProxy/v6/internal/auth/gemini"
 	iflowauth "github.com/superaddmin/SuperCliProxy/v6/internal/auth/iflow"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/auth/kimi"
@@ -35,7 +37,6 @@ import (
 	"github.com/superaddmin/SuperCliProxy/v6/internal/util"
 	sdkAuth "github.com/superaddmin/SuperCliProxy/v6/sdk/auth"
 	coreauth "github.com/superaddmin/SuperCliProxy/v6/sdk/cliproxy/auth"
-	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -1186,7 +1187,11 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	anthropicAuth := claude.NewClaudeAuth(h.cfg)
 
 	// Generate authorization URL (then override redirect_uri to reuse server port)
-	authURL, state, err := anthropicAuth.GenerateAuthURL(state, pkceCodes)
+	redirectURI := ""
+	if director := common.GlobalCallbackDirector(); director != nil {
+		redirectURI = director.RedirectURI()
+	}
+	authURL, state, err := anthropicAuth.GenerateAuthURL(state, redirectURI, pkceCodes)
 	if err != nil {
 		log.Errorf("Failed to generate authorization URL: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
@@ -1269,7 +1274,7 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		code := strings.Split(rawCode, "#")[0]
 
 		// Exchange code for tokens using internal auth service
-		bundle, errExchange := anthropicAuth.ExchangeCodeForTokens(ctx, code, state, pkceCodes)
+		bundle, errExchange := anthropicAuth.ExchangeCodeForTokens(ctx, code, state, redirectURI, pkceCodes)
 		if errExchange != nil {
 			authErr := claude.NewAuthenticationError(claude.ErrCodeExchangeFailed, errExchange)
 			log.Errorf("Failed to exchange authorization code for tokens: %v", authErr)
@@ -1321,11 +1326,15 @@ func (h *Handler) RequestGeminiCLIToken(c *gin.Context) {
 		return
 	}
 
+	geminiRedirect := ""
+	if director := common.GlobalCallbackDirector(); director != nil {
+		geminiRedirect = director.RedirectURI()
+	}
 	// OAuth2 configuration
 	conf := &oauth2.Config{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
-		RedirectURL:  fmt.Sprintf("http://localhost:%d/oauth2callback", geminiAuth.DefaultCallbackPort),
+		RedirectURL:  geminiRedirect,
 		Scopes:       geminiAuth.Scopes,
 		Endpoint:     google.Endpoint,
 	}
@@ -1607,7 +1616,11 @@ func (h *Handler) RequestCodexToken(c *gin.Context) {
 	openaiAuth := codex.NewCodexAuth(h.cfg)
 
 	// Generate authorization URL
-	authURL, err := openaiAuth.GenerateAuthURL(state, pkceCodes)
+	redirectURI := ""
+	if director := common.GlobalCallbackDirector(); director != nil {
+		redirectURI = director.RedirectURI()
+	}
+	authURL, err := openaiAuth.GenerateAuthURL(state, redirectURI, pkceCodes)
 	if err != nil {
 		log.Errorf("Failed to generate authorization URL: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
@@ -1741,7 +1754,13 @@ func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 		return
 	}
 
-	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", antigravity.CallbackPort)
+	redirectURI := ""
+	if director := common.GlobalCallbackDirector(); director != nil {
+		redirectURI = director.RedirectURI()
+	}
+	if redirectURI == "" {
+		redirectURI = fmt.Sprintf("http://localhost:%d/oauth-callback", antigravity.CallbackPort)
+	}
 	authURL := authSvc.BuildAuthURL(state, redirectURI)
 	if strings.TrimSpace(authURL) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "antigravity oauth client-id not configured"})
@@ -2033,7 +2052,11 @@ func (h *Handler) RequestIFlowToken(c *gin.Context) {
 
 	state := fmt.Sprintf("ifl-%d", time.Now().UnixNano())
 	authSvc := iflowauth.NewIFlowAuth(h.cfg)
-	authURL, redirectURI := authSvc.AuthorizationURL(state, iflowauth.CallbackPort)
+	iflowPort := iflowauth.CallbackPort
+	if director := common.GlobalCallbackDirector(); director != nil {
+		iflowPort = director.Port()
+	}
+	authURL, redirectURI := authSvc.AuthorizationURL(state, iflowPort)
 
 	RegisterOAuthSession(state, "iflow")
 

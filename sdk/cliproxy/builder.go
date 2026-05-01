@@ -9,6 +9,8 @@ import (
 
 	configaccess "github.com/superaddmin/SuperCliProxy/v6/internal/access/config_access"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/api"
+	managementHandlers "github.com/superaddmin/SuperCliProxy/v6/internal/api/handlers/management"
+	"github.com/superaddmin/SuperCliProxy/v6/internal/auth/common"
 	sdkaccess "github.com/superaddmin/SuperCliProxy/v6/sdk/access"
 	sdkAuth "github.com/superaddmin/SuperCliProxy/v6/sdk/auth"
 	coreauth "github.com/superaddmin/SuperCliProxy/v6/sdk/cliproxy/auth"
@@ -230,6 +232,28 @@ func (b *Builder) Build() (*Service, error) {
 	coreManager.SetRoundTripperProvider(newDefaultRoundTripperProvider())
 	coreManager.SetConfig(b.cfg)
 	coreManager.SetOAuthModelAlias(b.cfg.OAuthModelAlias)
+
+	// ── Initialise Callback Director ───────────────────────────────
+	// The Director replaces per-provider callback forwarders with a
+	// single HTTP server on an OS-assigned port. It receives OAuth
+	// redirects and routes them via the state parameter.
+	// Only started in server mode (CLI mode bypasses the builder).
+	if b.cfg.AuthDir != "" {
+		_ = common.InitGlobalCallbackDirector(common.CallbackDirectorConfig{
+			AuthDir: b.cfg.AuthDir,
+			// Only pending sessions (status == "") resolve — completed
+			// or errored sessions are filtered out to prevent duplicate
+			// callback writes from provider retries.
+			SessionResolver: func(state string) (string, bool) {
+				provider, status, ok := managementHandlers.GetOAuthSession(state)
+				if !ok || status != "" {
+					return "", false
+				}
+				return provider, true
+			},
+			CallbackFileWriter: managementHandlers.WriteOAuthCallbackFile,
+		})
+	}
 
 	service := &Service{
 		cfg:            b.cfg,

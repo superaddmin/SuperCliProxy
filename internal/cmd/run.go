@@ -14,6 +14,7 @@ import (
 
 	"github.com/superaddmin/SuperCliProxy/v6/internal/api"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/api/middleware"
+	"github.com/superaddmin/SuperCliProxy/v6/internal/auth/common"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/config"
 	"github.com/superaddmin/SuperCliProxy/v6/internal/usage"
 	"github.com/superaddmin/SuperCliProxy/v6/sdk/cliproxy"
@@ -93,6 +94,13 @@ func StartService(cfg *config.Config, configPath string, localPassword string) {
 	err = service.Run(runCtx)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Errorf("proxy service exited with error: %v", err)
+	}
+
+	// ── Gracefully shut down the Callback Director ─────────────
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	if err := common.ShutdownGlobalCallbackDirector(shutdownCtx); err != nil {
+		log.Errorf("failed to shutdown callback director: %v", err)
 	}
 }
 

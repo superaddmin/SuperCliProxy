@@ -19,7 +19,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// OAuth configuration constants for OpenAI Codex
 const (
 	AuthURL      = "https://auth.openai.com/oauth/authorize"
 	TokenURL     = "https://auth.openai.com/oauth/token"
@@ -28,33 +27,28 @@ const (
 	RedirectURI  = "http://127.0.0.1:1455/auth/callback"
 )
 
-// CodexAuth handles the OpenAI OAuth2 authentication flow.
-// It manages the HTTP client and provides methods for generating authorization URLs,
-// exchanging authorization codes for tokens, and refreshing access tokens.
 type CodexAuth struct {
 	httpClient *http.Client
 }
 
-// NewCodexAuth creates a new CodexAuth service instance.
-// It initializes an HTTP client with proxy settings from the provided configuration.
 func NewCodexAuth(cfg *config.Config) *CodexAuth {
 	return &CodexAuth{
 		httpClient: util.SetProxy(&cfg.SDKConfig, util.NewHTTPClient(util.DefaultHTTPClientTimeout)),
 	}
 }
 
-// GenerateAuthURL creates the OAuth authorization URL with PKCE (Proof Key for Code Exchange).
-// It constructs the URL with the necessary parameters, including the client ID,
-// response type, redirect URI, scopes, and PKCE challenge.
-func (o *CodexAuth) GenerateAuthURL(state string, pkceCodes *PKCECodes) (string, error) {
+func (o *CodexAuth) GenerateAuthURL(state string, redirectURI string, pkceCodes *PKCECodes) (string, error) {
 	if pkceCodes == nil {
 		return "", fmt.Errorf("PKCE codes are required")
+	}
+	if redirectURI == "" {
+		redirectURI = RedirectURI
 	}
 
 	params := url.Values{
 		"client_id":                  {ClientID},
 		"response_type":              {"code"},
-		"redirect_uri":               {RedirectURI},
+		"redirect_uri":               {redirectURI},
 		"scope":                      {"openid email profile offline_access"},
 		"state":                      {state},
 		"code_challenge":             {pkceCodes.CodeChallenge},
@@ -68,16 +62,10 @@ func (o *CodexAuth) GenerateAuthURL(state string, pkceCodes *PKCECodes) (string,
 	return authURL, nil
 }
 
-// ExchangeCodeForTokens exchanges an authorization code for access and refresh tokens.
-// It performs an HTTP POST request to the OpenAI token endpoint with the provided
-// authorization code and PKCE verifier.
 func (o *CodexAuth) ExchangeCodeForTokens(ctx context.Context, code string, pkceCodes *PKCECodes) (*CodexAuthBundle, error) {
 	return o.ExchangeCodeForTokensWithRedirect(ctx, code, RedirectURI, pkceCodes)
 }
 
-// ExchangeCodeForTokensWithRedirect exchanges an authorization code for tokens using
-// a caller-provided redirect URI. This supports alternate auth flows such as device
-// login while preserving the existing token parsing and storage behavior.
 func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code, redirectURI string, pkceCodes *PKCECodes) (*CodexAuthBundle, error) {
 	if pkceCodes == nil {
 		return nil, fmt.Errorf("PKCE codes are required for token exchange")
@@ -160,9 +148,6 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 	return bundle, nil
 }
 
-// RefreshTokens refreshes an access token using a refresh token.
-// This method is called when an access token has expired. It makes a request to the
-// token endpoint to obtain a new set of tokens.
 func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*CodexTokenData, error) {
 	if refreshToken == "" {
 		return nil, fmt.Errorf("refresh token is required")
@@ -234,8 +219,25 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 	}, nil
 }
 
-// CreateTokenStorage creates a new CodexTokenStorage from a CodexAuthBundle.
-// It populates the storage struct with token data, user information, and timestamps.
+func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken string, maxAttempts int) (*CodexTokenData, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		tokenData, err := o.RefreshTokens(ctx, refreshToken)
+		if err == nil {
+			return tokenData, nil
+		}
+		lastErr = err
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "invalid_grant") || strings.Contains(lower, "refresh_token_reused") {
+			return nil, &cliproxyauth.PermanentAuthError{Reason: "refresh token rejected", Cause: err}
+		}
+	}
+	return nil, lastErr
+}
+
 func (o *CodexAuth) CreateTokenStorage(bundle *CodexAuthBundle) *CodexTokenStorage {
 	storage := &CodexTokenStorage{
 		IDToken:      bundle.TokenData.IDToken,

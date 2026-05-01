@@ -347,24 +347,6 @@ func TestNewServerSetsMainWriteTimeout(t *testing.T) {
 	}
 }
 
-func TestOAuthCallbackRouteStillServesSuccessHTML(t *testing.T) {
-	server := newTestServer(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/codex/callback?state=session-1&code=auth-code", nil)
-	rr := httptest.NewRecorder()
-	server.engine.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", rr.Code, http.StatusOK, rr.Body.String())
-	}
-	if got := rr.Header().Get("Content-Type"); !strings.Contains(got, "text/html") {
-		t.Fatalf("Content-Type = %q, want text/html", got)
-	}
-	if !strings.Contains(rr.Body.String(), "Authentication successful") {
-		t.Fatalf("expected success HTML, got %s", rr.Body.String())
-	}
-}
-
 func TestClearServerWriteDeadlineUsesZeroDeadline(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)

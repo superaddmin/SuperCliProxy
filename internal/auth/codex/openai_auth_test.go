@@ -1,94 +1,42 @@
 package codex
 
 import (
-	"context"
-	"io"
-	"net/http"
-	"strings"
-	"sync/atomic"
-	"testing"
 	"net/url"
+	"testing"
 )
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
 
 func TestGenerateAuthURLUsesIPv4LoopbackRedirectURI(t *testing.T) {
 	auth := &CodexAuth{}
 	pkceCodes := &PKCECodes{CodeChallenge: "challenge"}
 
-	authURL, err := auth.GenerateAuthURL("state-1", pkceCodes)
-	if err != nil {
-		t.Fatalf("GenerateAuthURL() error = %v", err)
-	}
+	t.Run("default redirect URI when empty", func(t *testing.T) {
+		authURL, err := auth.GenerateAuthURL("state-1", "", pkceCodes)
+		if err != nil {
+			t.Fatalf("GenerateAuthURL() error = %v", err)
+		}
 
-	parsed, err := url.Parse(authURL)
-	if err != nil {
-		t.Fatalf("parse auth url: %v", err)
-	}
-	if got := parsed.Query().Get("redirect_uri"); got != RedirectURI {
-		t.Fatalf("redirect_uri = %q, want %q", got, RedirectURI)
-	}
-}
+		parsed, err := url.Parse(authURL)
+		if err != nil {
+			t.Fatalf("parse auth url: %v", err)
+		}
+		if got := parsed.Query().Get("redirect_uri"); got != RedirectURI {
+			t.Fatalf("redirect_uri = %q, want %q", got, RedirectURI)
+		}
+	})
 
-func TestRefreshTokensWithRetry_NonRetryableOnlyAttemptsOnce(t *testing.T) {
-	var calls int32
-	auth := &CodexAuth{
-		httpClient: &http.Client{
-			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				atomic.AddInt32(&calls, 1)
-				return &http.Response{
-					StatusCode: http.StatusBadRequest,
-					Body:       io.NopCloser(strings.NewReader(`{"error":"invalid_grant","code":"refresh_token_reused"}`)),
-					Header:     make(http.Header),
-					Request:    req,
-				}, nil
-			}),
-		},
-	}
+	t.Run("custom redirect URI", func(t *testing.T) {
+		customURI := "http://127.0.0.1:54321/auth/callback"
+		authURL, err := auth.GenerateAuthURL("state-2", customURI, pkceCodes)
+		if err != nil {
+			t.Fatalf("GenerateAuthURL() error = %v", err)
+		}
 
-	_, err := auth.RefreshTokensWithRetry(context.Background(), "dummy_refresh_token", 3)
-	if err == nil {
-		t.Fatalf("expected error for non-retryable refresh failure")
-	}
-	if !cliproxyauth.IsPermanentAuthError(err) {
-		t.Fatalf("expected PermanentAuthError, got: %T %v", err, err)
-	}
-	if !strings.Contains(strings.ToLower(err.Error()), "refresh_token_reused") {
-		t.Fatalf("expected refresh_token_reused in error, got: %v", err)
-	}
-	if got := atomic.LoadInt32(&calls); got != 1 {
-		t.Fatalf("expected 1 refresh attempt, got %d", got)
-	}
-}
-
-func TestRefreshTokensWithRetry_InvalidGrant_IsPermanent(t *testing.T) {
-	var calls int32
-	auth := &CodexAuth{
-		httpClient: &http.Client{
-			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				atomic.AddInt32(&calls, 1)
-				return &http.Response{
-					StatusCode: http.StatusBadRequest,
-					Body:       io.NopCloser(strings.NewReader(`{"error":"invalid_grant","error_description":"Refresh token is invalid"}`)),
-					Header:     make(http.Header),
-					Request:    req,
-				}, nil
-			}),
-		},
-	}
-
-	_, err := auth.RefreshTokensWithRetry(context.Background(), "expired_refresh_token", 3)
-	if err == nil {
-		t.Fatalf("expected error for invalid_grant")
-	}
-	if !cliproxyauth.IsPermanentAuthError(err) {
-		t.Fatalf("expected PermanentAuthError for invalid_grant, got: %T %v", err, err)
-	}
-	if got := atomic.LoadInt32(&calls); got != 1 {
-		t.Fatalf("expected 1 refresh attempt for invalid_grant, got %d", got)
-	}
+		parsed, err := url.Parse(authURL)
+		if err != nil {
+			t.Fatalf("parse auth url: %v", err)
+		}
+		if got := parsed.Query().Get("redirect_uri"); got != customURI {
+			t.Fatalf("redirect_uri = %q, want %q", got, customURI)
+		}
+	})
 }

@@ -29,33 +29,28 @@ import (
 	"golang.org/x/oauth2/google"
 )
 
-// OAuth configuration constants for Gemini
 const (
 	DefaultCallbackPort = 8085
-	callbackHost        = "127.0.0.1"
+	// callbackHost is the internal loopback host used by both the browser redirect URI
+	// and the local callback listener, so OAuth callbacks always target the same socket.
+	callbackHost = "127.0.0.1"
 )
 
-// OAuth scopes for Gemini authentication
 var Scopes = []string{
 	"https://www.googleapis.com/auth/cloud-platform",
 	"https://www.googleapis.com/auth/userinfo.email",
 	"https://www.googleapis.com/auth/userinfo.profile",
 }
 
-// GeminiAuth provides methods for handling the Gemini OAuth2 authentication flow.
-// It encapsulates the logic for obtaining, storing, and refreshing authentication tokens
-// for Google's Gemini AI services.
 type GeminiAuth struct {
 }
 
-// WebLoginOptions customizes the interactive OAuth flow.
 type WebLoginOptions struct {
 	NoBrowser    bool
 	CallbackPort int
 	Prompt       func(string) (string, error)
 }
 
-// NewGeminiAuth creates a new instance of GeminiAuth.
 func NewGeminiAuth() *GeminiAuth {
 	return &GeminiAuth{}
 }
@@ -65,9 +60,6 @@ func buildCallbackURL(callbackPort int) string {
 	return fmt.Sprintf("http://%s:%d/oauth2callback", callbackHost, callbackPort)
 }
 
-// GetAuthenticatedClient configures and returns an HTTP client ready for making authenticated API calls.
-// It manages the entire OAuth2 flow, including handling proxies, loading existing tokens,
-// initiating a new web-based OAuth flow if necessary, and refreshing tokens.
 func (g *GeminiAuth) GetAuthenticatedClient(ctx context.Context, ts *GeminiTokenStorage, cfg *config.Config, opts *WebLoginOptions) (*http.Client, error) {
 	callbackPort := DefaultCallbackPort
 	if opts != nil && opts.CallbackPort > 0 {
@@ -138,8 +130,6 @@ func (g *GeminiAuth) GetAuthenticatedClient(ctx context.Context, ts *GeminiToken
 	return conf.Client(ctx, token), nil
 }
 
-// createTokenStorage creates a new GeminiTokenStorage object. It fetches the user's email
-// using the provided token and populates the storage structure.
 func (g *GeminiAuth) createTokenStorage(ctx context.Context, config *oauth2.Config, token *oauth2.Token, projectID string) (*GeminiTokenStorage, error) {
 	httpClient := config.Client(ctx, token)
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/oauth2/v1/userinfo?alt=json", nil)
@@ -192,10 +182,6 @@ func (g *GeminiAuth) createTokenStorage(ctx context.Context, config *oauth2.Conf
 	return &ts, nil
 }
 
-// getTokenFromWeb initiates the web-based OAuth2 authorization flow.
-// It starts a local HTTP server to listen for the callback from Google's auth server,
-// opens the user's browser to the authorization URL, and exchanges the received
-// authorization code for an access token.
 func (g *GeminiAuth) getTokenFromWeb(ctx context.Context, config *oauth2.Config, opts *WebLoginOptions) (*oauth2.Token, error) {
 	callbackPort := DefaultCallbackPort
 	if opts != nil && opts.CallbackPort > 0 {

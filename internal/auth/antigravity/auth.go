@@ -53,9 +53,11 @@ func NewAntigravityAuth(cfg *config.Config, httpClient *http.Client) *Antigravit
 }
 
 // BuildAuthURL generates the OAuth authorization URL.
+// redirectURI must be a non-empty callback URL. Passing an empty string
+// returns an empty URL (caller should treat this as a configuration error).
 func (o *AntigravityAuth) BuildAuthURL(state, redirectURI string) string {
 	if strings.TrimSpace(redirectURI) == "" {
-		redirectURI = fmt.Sprintf("http://localhost:%d/oauth-callback", CallbackPort)
+		return ""
 	}
 	clientID := strings.TrimSpace(o.clientID)
 	if clientID == "" {

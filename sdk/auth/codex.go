@@ -82,7 +82,7 @@ func (a *CodexAuthenticator) Login(ctx context.Context, cfg *config.Config, opts
 
 	authSvc := codex.NewCodexAuth(cfg)
 
-	authURL, err := authSvc.GenerateAuthURL(state, pkceCodes)
+	authURL, err := authSvc.GenerateAuthURL(state, "", pkceCodes)
 	if err != nil {
 		return nil, fmt.Errorf("codex authorization url generation failed: %w", err)
 	}
