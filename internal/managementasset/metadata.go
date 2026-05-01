@@ -25,6 +25,7 @@ func ResolvePanelDir(configFilePath string) string {
 }
 
 // resolvePanelDir returns the directory containing the SPA panel using the provided executable resolver.
+// It is an internal helper kept parameterized only to support deterministic tests.
 func resolvePanelDir(configFilePath string, executableResolver func() (string, error)) string {
 	if override := strings.TrimSpace(os.Getenv("MANAGEMENT_PANEL_DIR")); override != "" {
 		if info, err := os.Stat(override); err == nil && info.IsDir() {
