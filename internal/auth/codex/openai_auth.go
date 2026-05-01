@@ -21,10 +21,11 @@ import (
 
 // OAuth configuration constants for OpenAI Codex
 const (
-	AuthURL     = "https://auth.openai.com/oauth/authorize"
-	TokenURL    = "https://auth.openai.com/oauth/token"
-	ClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
-	RedirectURI = "http://localhost:1455/auth/callback"
+	AuthURL      = "https://auth.openai.com/oauth/authorize"
+	TokenURL     = "https://auth.openai.com/oauth/token"
+	ClientID     = "app_EMoamEEZ73f0CkXaXp7hrann"
+	RedirectHost = "127.0.0.1"
+	RedirectURI  = "http://127.0.0.1:1455/auth/callback"
 )
 
 // CodexAuth handles the OpenAI OAuth2 authentication flow.
@@ -85,7 +86,6 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 		return nil, fmt.Errorf("redirect URI is required for token exchange")
 	}
 
-	// Prepare token exchange request
 	data := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {ClientID},
@@ -114,13 +114,11 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 	if err != nil {
 		return nil, fmt.Errorf("failed to read token response: %w", err)
 	}
-	// log.Debugf("Token response: %s", string(body))
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("token exchange failed with status %d: %s", resp.StatusCode, string(body))
 	}
 
-	// Parse token response
 	var tokenResp struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
@@ -133,7 +131,6 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 		return nil, fmt.Errorf("failed to parse token response: %w", err)
 	}
 
-	// Extract account ID from ID token
 	claims, err := ParseJWTToken(tokenResp.IDToken)
 	if err != nil {
 		log.Warnf("Failed to parse ID token: %v", err)
@@ -146,7 +143,6 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 		email = claims.GetUserEmail()
 	}
 
-	// Create token data
 	tokenData := CodexTokenData{
 		IDToken:      tokenResp.IDToken,
 		AccessToken:  tokenResp.AccessToken,
@@ -156,7 +152,6 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 		Expire:       time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
 
-	// Create auth bundle
 	bundle := &CodexAuthBundle{
 		TokenData:   tokenData,
 		LastRefresh: time.Now().Format(time.RFC3339),
@@ -217,7 +212,6 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 		return nil, fmt.Errorf("failed to parse refresh response: %w", err)
 	}
 
-	// Extract account ID from ID token
 	claims, err := ParseJWTToken(tokenResp.IDToken)
 	if err != nil {
 		log.Warnf("Failed to parse refreshed ID token: %v", err)
@@ -254,62 +248,4 @@ func (o *CodexAuth) CreateTokenStorage(bundle *CodexAuthBundle) *CodexTokenStora
 	}
 
 	return storage
-}
-
-// RefreshTokensWithRetry refreshes tokens with a built-in retry mechanism.
-// It attempts to refresh the tokens up to a specified maximum number of retries,
-// with an exponential backoff strategy to handle transient network errors.
-func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken string, maxRetries int) (*CodexTokenData, error) {
-	var lastErr error
-
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		if attempt > 0 {
-			// Wait before retry
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt) * time.Second):
-			}
-		}
-
-		tokenData, err := o.RefreshTokens(ctx, refreshToken)
-		if err == nil {
-			return tokenData, nil
-		}
-		if isNonRetryableRefreshErr(err) {
-			log.Warnf("Token refresh attempt %d failed with non-retryable error: %v", attempt+1, err)
-			return nil, &cliproxyauth.PermanentAuthError{
-				Reason: "credential revoked or expired",
-				Cause:  err,
-			}
-		}
-
-		lastErr = err
-		log.Warnf("Token refresh attempt %d failed: %v", attempt+1, err)
-	}
-
-	return nil, fmt.Errorf("token refresh failed after %d attempts: %w", maxRetries, lastErr)
-}
-
-func isNonRetryableRefreshErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	raw := strings.ToLower(err.Error())
-	return strings.Contains(raw, "refresh_token_reused") ||
-		strings.Contains(raw, "invalid_grant") ||
-		strings.Contains(raw, "token has been revoked") ||
-		strings.Contains(raw, "token has been expired")
-}
-
-// UpdateTokenStorage updates an existing CodexTokenStorage with new token data.
-// This is typically called after a successful token refresh to persist the new credentials.
-func (o *CodexAuth) UpdateTokenStorage(storage *CodexTokenStorage, tokenData *CodexTokenData) {
-	storage.IDToken = tokenData.IDToken
-	storage.AccessToken = tokenData.AccessToken
-	storage.RefreshToken = tokenData.RefreshToken
-	storage.AccountID = tokenData.AccountID
-	storage.LastRefresh = time.Now().Format(time.RFC3339)
-	storage.Email = tokenData.Email
-	storage.Expire = tokenData.Expire
 }

@@ -19,10 +19,11 @@ import (
 
 // OAuth configuration constants for Claude/Anthropic
 const (
-	AuthURL     = "https://claude.ai/oauth/authorize"
-	TokenURL    = "https://api.anthropic.com/v1/oauth/token"
-	ClientID    = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-	RedirectURI = "http://localhost:54545/callback"
+	AuthURL      = "https://claude.ai/oauth/authorize"
+	TokenURL     = "https://api.anthropic.com/v1/oauth/token"
+	ClientID     = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+	RedirectHost = "127.0.0.1"
+	RedirectURI  = "http://127.0.0.1:54545/callback"
 )
 
 // tokenResponse represents the response structure from Anthropic's OAuth token endpoint.
@@ -52,32 +53,13 @@ type ClaudeAuth struct {
 // NewClaudeAuth creates a new Anthropic authentication service.
 // It initializes the HTTP client with a custom TLS transport that uses Firefox
 // fingerprint to bypass Cloudflare's TLS fingerprinting on Anthropic domains.
-//
-// Parameters:
-//   - cfg: The application configuration containing proxy settings
-//
-// Returns:
-//   - *ClaudeAuth: A new Claude authentication service instance
 func NewClaudeAuth(cfg *config.Config) *ClaudeAuth {
-	// Use custom HTTP client with Firefox TLS fingerprint to bypass
-	// Cloudflare's bot detection on Anthropic domains
 	return &ClaudeAuth{
 		httpClient: NewAnthropicHttpClient(&cfg.SDKConfig),
 	}
 }
 
 // GenerateAuthURL creates the OAuth authorization URL with PKCE.
-// This method generates a secure authorization URL including PKCE challenge codes
-// for the OAuth2 flow with Anthropic's API.
-//
-// Parameters:
-//   - state: A random state parameter for CSRF protection
-//   - pkceCodes: The PKCE codes for secure code exchange
-//
-// Returns:
-//   - string: The complete authorization URL
-//   - string: The state parameter for verification
-//   - error: An error if PKCE codes are missing or URL generation fails
 func (o *ClaudeAuth) GenerateAuthURL(state string, pkceCodes *PKCECodes) (string, string, error) {
 	if pkceCodes == nil {
 		return "", "", fmt.Errorf("PKCE codes are required")
@@ -98,15 +80,6 @@ func (o *ClaudeAuth) GenerateAuthURL(state string, pkceCodes *PKCECodes) (string
 	return authURL, state, nil
 }
 
-// parseCodeAndState extracts the authorization code and state from the callback response.
-// It handles the parsing of the code parameter which may contain additional fragments.
-//
-// Parameters:
-//   - code: The raw code parameter from the OAuth callback
-//
-// Returns:
-//   - parsedCode: The extracted authorization code
-//   - parsedState: The extracted state parameter if present
 func (c *ClaudeAuth) parseCodeAndState(code string) (parsedCode, parsedState string) {
 	splits := strings.Split(code, "#")
 	parsedCode = splits[0]
@@ -117,25 +90,12 @@ func (c *ClaudeAuth) parseCodeAndState(code string) (parsedCode, parsedState str
 }
 
 // ExchangeCodeForTokens exchanges authorization code for access tokens.
-// This method implements the OAuth2 token exchange flow using PKCE for security.
-// It sends the authorization code along with PKCE verifier to get access and refresh tokens.
-//
-// Parameters:
-//   - ctx: The context for the request
-//   - code: The authorization code received from OAuth callback
-//   - state: The state parameter for verification
-//   - pkceCodes: The PKCE codes for secure verification
-//
-// Returns:
-//   - *ClaudeAuthBundle: The complete authentication bundle with tokens
-//   - error: An error if token exchange fails
 func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state string, pkceCodes *PKCECodes) (*ClaudeAuthBundle, error) {
 	if pkceCodes == nil {
 		return nil, fmt.Errorf("PKCE codes are required for token exchange")
 	}
 	newCode, newState := o.parseCodeAndState(code)
 
-	// Prepare token exchange request
 	reqBody := map[string]interface{}{
 		"code":          newCode,
 		"state":         state,
@@ -145,7 +105,6 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		"code_verifier": pkceCodes.CodeVerifier,
 	}
 
-	// Include state if present
 	if newState != "" {
 		reqBody["state"] = newState
 	}
@@ -154,8 +113,6 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request body: %w", err)
 	}
-
-	// log.Debugf("Token exchange request: %s", string(jsonBody))
 
 	req, err := http.NewRequestWithContext(ctx, "POST", TokenURL, strings.NewReader(string(jsonBody)))
 	if err != nil {
@@ -178,19 +135,16 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	if err != nil {
 		return nil, fmt.Errorf("failed to read token response: %w", err)
 	}
-	// log.Debugf("Token response: %s", string(body))
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("token exchange failed with status %d: %s", resp.StatusCode, string(body))
 	}
-	// log.Debugf("Token response: %s", string(body))
 
 	var tokenResp tokenResponse
 	if err = json.Unmarshal(body, &tokenResp); err != nil {
 		return nil, fmt.Errorf("failed to parse token response: %w", err)
 	}
 
-	// Create token data
 	tokenData := ClaudeTokenData{
 		AccessToken:  tokenResp.AccessToken,
 		RefreshToken: tokenResp.RefreshToken,
@@ -198,152 +152,10 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		Expire:       time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
 
-	// Create auth bundle
 	bundle := &ClaudeAuthBundle{
 		TokenData:   tokenData,
 		LastRefresh: time.Now().Format(time.RFC3339),
 	}
 
 	return bundle, nil
-}
-
-// RefreshTokens refreshes the access token using the refresh token.
-// This method exchanges a valid refresh token for a new access token,
-// extending the user's authenticated session.
-//
-// Parameters:
-//   - ctx: The context for the request
-//   - refreshToken: The refresh token to use for getting new access token
-//
-// Returns:
-//   - *ClaudeTokenData: The new token data with updated access token
-//   - error: An error if token refresh fails
-func (o *ClaudeAuth) RefreshTokens(ctx context.Context, refreshToken string) (*ClaudeTokenData, error) {
-	if refreshToken == "" {
-		return nil, fmt.Errorf("refresh token is required")
-	}
-
-	reqBody := map[string]interface{}{
-		"client_id":     ClientID,
-		"grant_type":    "refresh_token",
-		"refresh_token": refreshToken,
-	}
-
-	jsonBody, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request body: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", TokenURL, strings.NewReader(string(jsonBody)))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create refresh request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := o.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("token refresh request failed: %w", err)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	body, err := util.ReadHTTPResponseBody("claude-oauth", resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read refresh response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token refresh failed with status %d: %s", resp.StatusCode, string(body))
-	}
-
-	// log.Debugf("Token response: %s", string(body))
-
-	var tokenResp tokenResponse
-	if err = json.Unmarshal(body, &tokenResp); err != nil {
-		return nil, fmt.Errorf("failed to parse token response: %w", err)
-	}
-
-	// Create token data
-	return &ClaudeTokenData{
-		AccessToken:  tokenResp.AccessToken,
-		RefreshToken: tokenResp.RefreshToken,
-		Email:        tokenResp.Account.EmailAddress,
-		Expire:       time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
-	}, nil
-}
-
-// CreateTokenStorage creates a new ClaudeTokenStorage from auth bundle and user info.
-// This method converts the authentication bundle into a token storage structure
-// suitable for persistence and later use.
-//
-// Parameters:
-//   - bundle: The authentication bundle containing token data
-//
-// Returns:
-//   - *ClaudeTokenStorage: A new token storage instance
-func (o *ClaudeAuth) CreateTokenStorage(bundle *ClaudeAuthBundle) *ClaudeTokenStorage {
-	storage := &ClaudeTokenStorage{
-		AccessToken:  bundle.TokenData.AccessToken,
-		RefreshToken: bundle.TokenData.RefreshToken,
-		LastRefresh:  bundle.LastRefresh,
-		Email:        bundle.TokenData.Email,
-		Expire:       bundle.TokenData.Expire,
-	}
-
-	return storage
-}
-
-// RefreshTokensWithRetry refreshes tokens with automatic retry logic.
-// This method implements exponential backoff retry logic for token refresh operations,
-// providing resilience against temporary network or service issues.
-//
-// Parameters:
-//   - ctx: The context for the request
-//   - refreshToken: The refresh token to use
-//   - maxRetries: The maximum number of retry attempts
-//
-// Returns:
-//   - *ClaudeTokenData: The refreshed token data
-//   - error: An error if all retry attempts fail
-func (o *ClaudeAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken string, maxRetries int) (*ClaudeTokenData, error) {
-	var lastErr error
-
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		if attempt > 0 {
-			// Wait before retry
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt) * time.Second):
-			}
-		}
-
-		tokenData, err := o.RefreshTokens(ctx, refreshToken)
-		if err == nil {
-			return tokenData, nil
-		}
-
-		lastErr = err
-		log.Warnf("Token refresh attempt %d failed: %v", attempt+1, err)
-	}
-
-	return nil, fmt.Errorf("token refresh failed after %d attempts: %w", maxRetries, lastErr)
-}
-
-// UpdateTokenStorage updates an existing token storage with new token data.
-// This method refreshes the token storage with newly obtained access and refresh tokens,
-// updating timestamps and expiration information.
-//
-// Parameters:
-//   - storage: The existing token storage to update
-//   - tokenData: The new token data to apply
-func (o *ClaudeAuth) UpdateTokenStorage(storage *ClaudeTokenStorage, tokenData *ClaudeTokenData) {
-	storage.AccessToken = tokenData.AccessToken
-	storage.RefreshToken = tokenData.RefreshToken
-	storage.LastRefresh = time.Now().Format(time.RFC3339)
-	storage.Email = tokenData.Email
-	storage.Expire = tokenData.Expire
 }

@@ -32,6 +32,7 @@ import (
 // OAuth configuration constants for Gemini
 const (
 	DefaultCallbackPort = 8085
+	callbackHost        = "127.0.0.1"
 )
 
 // OAuth scopes for Gemini authentication
@@ -59,32 +60,25 @@ func NewGeminiAuth() *GeminiAuth {
 	return &GeminiAuth{}
 }
 
+// buildCallbackURL returns the browser redirect URI using the same loopback host as the listener.
+func buildCallbackURL(callbackPort int) string {
+	return fmt.Sprintf("http://%s:%d/oauth2callback", callbackHost, callbackPort)
+}
+
 // GetAuthenticatedClient configures and returns an HTTP client ready for making authenticated API calls.
 // It manages the entire OAuth2 flow, including handling proxies, loading existing tokens,
 // initiating a new web-based OAuth flow if necessary, and refreshing tokens.
-//
-// Parameters:
-//   - ctx: The context for the HTTP client
-//   - ts: The Gemini token storage containing authentication tokens
-//   - cfg: The configuration containing proxy settings
-//   - opts: Optional parameters to customize browser and prompt behavior
-//
-// Returns:
-//   - *http.Client: An HTTP client configured with authentication
-//   - error: An error if the client configuration fails, nil otherwise
 func (g *GeminiAuth) GetAuthenticatedClient(ctx context.Context, ts *GeminiTokenStorage, cfg *config.Config, opts *WebLoginOptions) (*http.Client, error) {
 	callbackPort := DefaultCallbackPort
 	if opts != nil && opts.CallbackPort > 0 {
 		callbackPort = opts.CallbackPort
 	}
-	callbackURL := fmt.Sprintf("http://localhost:%d/oauth2callback", callbackPort)
+	callbackURL := buildCallbackURL(callbackPort)
 
-	// Configure proxy settings for the HTTP client if a proxy URL is provided.
 	proxyURL, err := url.Parse(cfg.ProxyURL)
 	if err == nil {
 		var transport *http.Transport
 		if proxyURL.Scheme == "socks5" {
-			// Handle SOCKS5 proxy.
 			username := proxyURL.User.Username()
 			password, _ := proxyURL.User.Password()
 			auth := &proxy.Auth{User: username, Password: password}
@@ -99,7 +93,6 @@ func (g *GeminiAuth) GetAuthenticatedClient(ctx context.Context, ts *GeminiToken
 				},
 			}
 		} else if proxyURL.Scheme == "http" || proxyURL.Scheme == "https" {
-			// Handle HTTP/HTTPS proxy.
 			transport = &http.Transport{Proxy: http.ProxyURL(proxyURL)}
 		}
 
@@ -114,25 +107,21 @@ func (g *GeminiAuth) GetAuthenticatedClient(ctx context.Context, ts *GeminiToken
 		return nil, fmt.Errorf("missing Gemini OAuth client-id (set config oauth-clients.gemini.client-id or env %s)", config.EnvGeminiOAuthClientID)
 	}
 
-	// Configure the OAuth2 client.
 	conf := &oauth2.Config{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
-		RedirectURL:  callbackURL, // This will be used by the local server.
+		RedirectURL:  callbackURL,
 		Scopes:       Scopes,
 		Endpoint:     google.Endpoint,
 	}
 
 	var token *oauth2.Token
-
-	// If no token is found in storage, initiate the web-based OAuth flow.
 	if ts.Token == nil {
 		fmt.Printf("Could not load token from file, starting OAuth flow.\n")
 		token, err = g.getTokenFromWeb(ctx, conf, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get token from web: %w", err)
 		}
-		// After getting a new token, create a new token storage object with user info.
 		newTs, errCreateTokenStorage := g.createTokenStorage(ctx, conf, token, ts.ProjectID)
 		if errCreateTokenStorage != nil {
 			log.Errorf("Warning: failed to create token storage: %v", errCreateTokenStorage)
@@ -141,28 +130,16 @@ func (g *GeminiAuth) GetAuthenticatedClient(ctx context.Context, ts *GeminiToken
 		*ts = *newTs
 	}
 
-	// Unmarshal the stored token into an oauth2.Token object.
 	tsToken, _ := json.Marshal(ts.Token)
 	if err = json.Unmarshal(tsToken, &token); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal token: %w", err)
 	}
 
-	// Return an HTTP client that automatically handles token refreshing.
 	return conf.Client(ctx, token), nil
 }
 
 // createTokenStorage creates a new GeminiTokenStorage object. It fetches the user's email
 // using the provided token and populates the storage structure.
-//
-// Parameters:
-//   - ctx: The context for the HTTP request
-//   - config: The OAuth2 configuration
-//   - token: The OAuth2 token to use for authentication
-//   - projectID: The Google Cloud Project ID to associate with this token
-//
-// Returns:
-//   - *GeminiTokenStorage: A new token storage object with user information
-//   - error: An error if the token storage creation fails, nil otherwise
 func (g *GeminiAuth) createTokenStorage(ctx context.Context, config *oauth2.Config, token *oauth2.Token, projectID string) (*GeminiTokenStorage, error) {
 	httpClient := config.Client(ctx, token)
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/oauth2/v1/userinfo?alt=json", nil)
@@ -219,35 +196,24 @@ func (g *GeminiAuth) createTokenStorage(ctx context.Context, config *oauth2.Conf
 // It starts a local HTTP server to listen for the callback from Google's auth server,
 // opens the user's browser to the authorization URL, and exchanges the received
 // authorization code for an access token.
-//
-// Parameters:
-//   - ctx: The context for the HTTP client
-//   - config: The OAuth2 configuration
-//   - opts: Optional parameters to customize browser and prompt behavior
-//
-// Returns:
-//   - *oauth2.Token: The OAuth2 token obtained from the authorization flow
-//   - error: An error if the token acquisition fails, nil otherwise
 func (g *GeminiAuth) getTokenFromWeb(ctx context.Context, config *oauth2.Config, opts *WebLoginOptions) (*oauth2.Token, error) {
 	callbackPort := DefaultCallbackPort
 	if opts != nil && opts.CallbackPort > 0 {
 		callbackPort = opts.CallbackPort
 	}
-	callbackURL := fmt.Sprintf("http://localhost:%d/oauth2callback", callbackPort)
+	callbackURL := buildCallbackURL(callbackPort)
 
 	state, errState := misc.GenerateRandomState()
 	if errState != nil {
 		return nil, errState
 	}
 
-	// Use a channel to pass the authorization code from the HTTP handler to the main function.
 	codeChan := make(chan string, 1)
 	errChan := make(chan error, 1)
 
-	// Create a new HTTP server with its own multiplexer.
 	mux := http.NewServeMux()
 	server := &http.Server{
-		Addr:              fmt.Sprintf("127.0.0.1:%d", callbackPort),
+		Addr:              fmt.Sprintf("%s:%d", callbackHost, callbackPort),
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -286,7 +252,6 @@ func (g *GeminiAuth) getTokenFromWeb(ctx context.Context, config *oauth2.Config,
 		}
 	})
 
-	// Start the server in a goroutine.
 	listener, errListen := net.Listen("tcp", server.Addr)
 	if errListen != nil {
 		return nil, fmt.Errorf("failed to listen on %s: %w", server.Addr, errListen)
@@ -301,7 +266,6 @@ func (g *GeminiAuth) getTokenFromWeb(ctx context.Context, config *oauth2.Config,
 		}
 	}()
 
-	// Open the authorization URL in the user's browser.
 	authURL := config.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
 
 	noBrowser := false
@@ -311,8 +275,6 @@ func (g *GeminiAuth) getTokenFromWeb(ctx context.Context, config *oauth2.Config,
 
 	if !noBrowser {
 		fmt.Println("Opening browser for authentication...")
-
-		// Check if browser is available
 		if !browser.IsAvailable() {
 			log.Warn("No browser available on this system")
 			util.PrintSSHTunnelInstructions(callbackPort)
@@ -323,8 +285,6 @@ func (g *GeminiAuth) getTokenFromWeb(ctx context.Context, config *oauth2.Config,
 				log.Warn(codex.GetUserFriendlyMessage(authErr))
 				util.PrintSSHTunnelInstructions(callbackPort)
 				fmt.Printf("Please manually open this URL in your browser:\n\n%s\n", authURL)
-
-				// Log platform info for debugging
 				platformInfo := browser.GetPlatformInfo()
 				log.Debugf("Browser platform info: %+v", platformInfo)
 			} else {
@@ -338,7 +298,6 @@ func (g *GeminiAuth) getTokenFromWeb(ctx context.Context, config *oauth2.Config,
 
 	fmt.Println("Waiting for authentication callback...")
 
-	// Wait for the authorization code or an error.
 	var authCode string
 	timeoutTimer := time.NewTimer(5 * time.Minute)
 	defer timeoutTimer.Stop()
@@ -399,12 +358,10 @@ waitForCallback:
 		}
 	}
 
-	// Shutdown the server.
 	if err := server.Shutdown(ctx); err != nil {
 		log.Errorf("Failed to shut down server: %v", err)
 	}
 
-	// Exchange the authorization code for a token.
 	token, err := config.Exchange(ctx, authCode)
 	if err != nil {
 		return nil, fmt.Errorf("failed to exchange token: %w", err)

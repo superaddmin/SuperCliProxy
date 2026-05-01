@@ -7,14 +7,31 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	cliproxyauth "github.com/superaddmin/SuperCliProxy/v6/sdk/cliproxy/auth"
+	"net/url"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestGenerateAuthURLUsesIPv4LoopbackRedirectURI(t *testing.T) {
+	auth := &CodexAuth{}
+	pkceCodes := &PKCECodes{CodeChallenge: "challenge"}
+
+	authURL, err := auth.GenerateAuthURL("state-1", pkceCodes)
+	if err != nil {
+		t.Fatalf("GenerateAuthURL() error = %v", err)
+	}
+
+	parsed, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("parse auth url: %v", err)
+	}
+	if got := parsed.Query().Get("redirect_uri"); got != RedirectURI {
+		t.Fatalf("redirect_uri = %q, want %q", got, RedirectURI)
+	}
 }
 
 func TestRefreshTokensWithRetry_NonRetryableOnlyAttemptsOnce(t *testing.T) {
